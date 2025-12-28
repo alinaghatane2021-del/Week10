@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Burning Candle</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: linear-gradient(to bottom, #1a1a2e 0%, #0f0f1e 100%);
+            font-family: Arial, sans-serif;
+        }
+        #canvas {
+            display: block;
+            width: 100%;
+            height: 100vh;
+        }
+        #controls {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 15px;
+            border-radius: 8px;
+            color: white;
+        }
+        button {
+            background: #ff6b35;
+            border: none;
+            color: white;
+            padding: 10px 20px;
+            margin: 5px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        button:hover {
+            background: #ff8555;
+        }
+        #info {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            color: rgba(255, 255, 255, 0.7);
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+    <div id="controls">
+        <button onclick="toggleFlame()">Toggle Flame </button>
+        <button onclick="resetCandle()">Reset Candle</button>
+    </div>
+    <div id="info">Drag to rotate • Scroll to zoom <p>ID: {{INSTANCE_ID}}</p></div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        let scene, camera, renderer, candle, flame, wick, wickTip;
+        let flameParticles = [];
+        let smokeParticles = [];
+        let candleHeight = 3;
+        let burning = true;
+        let meltRate = 0.001;
+        let time = 0;
+        let mouseDown = false;
+        let mouseX = 0, mouseY = 0;
+        let targetRotationX = 0, targetRotationY = 0;
+        let currentRotationX = 0, currentRotationY = 0;
+
+        function init() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 2, 8);
+            camera.lookAt(0, 1, 0);
+
+            renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('canvas'), antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+
+            const ambientLight = new THREE.AmbientLight(0x404040, 0.5);
+            scene.add(ambientLight);
+
+            const pointLight = new THREE.PointLight(0xff6600, 2, 50);
+            pointLight.position.set(0, 4, 0);
+            pointLight.castShadow = true;
+            scene.add(pointLight);
+
+            createCandle();
+            createWick();
+            createFlame();
+            createTable();
+
+            window.addEventListener('resize', onWindowResize);
+            document.addEventListener('mousedown', onMouseDown);
+            document.addEventListener('mousemove', onMouseMove);
+            document.addEventListener('mouseup', onMouseUp);
+            document.addEventListener('wheel', onWheel);
+
+            animate();
+        }
+
+        function createCandle() {
+            const geometry = new THREE.CylinderGeometry(0.8, 0.9, candleHeight, 32);
+            const material = new THREE.MeshPhongMaterial({ 
+                color: 0xfff8dc,
+                shininess: 30
+            });
+            candle = new THREE.Mesh(geometry, material);
+            candle.position.y = candleHeight / 2;
+            candle.castShadow = true;
+            candle.receiveShadow = true;
+            scene.add(candle);
+        }
+
+        function createWick() {
+            const wickGeometry = new THREE.CylinderGeometry(0.02, 0.02, 0.5, 8);
+            const wickMaterial = new THREE.MeshPhongMaterial({ color: 0x2c2c2c });
+            wick = new THREE.Mesh(wickGeometry, wickMaterial);
+            wick.position.y = candleHeight + 0.25;
+            scene.add(wick);
+
+            const tipGeometry = new THREE.SphereGeometry(0.03, 8, 8);
+            const tipMaterial = new THREE.MeshBasicMaterial({ color: 0xff4400 });
+            wickTip = new THREE.Mesh(tipGeometry, tipMaterial);
+            wickTip.position.y = candleHeight + 0.5;
+            scene.add(wickTip);
+        }
+
+        function createFlame() {
+            for (let i = 0; i < 20; i++) {
+                const size = 0.2 + Math.random() * 0.3;
+                const geometry = new THREE.SphereGeometry(size, 8, 8);
+                const color = new THREE.Color();
+                color.setHSL(0.1 - i * 0.01, 1, 0.5);
+                const material = new THREE.MeshBasicMaterial({ 
+                    color: color,
+                    transparent: true,
+                    opacity: 0.6 - i * 0.02
+                });
+                const particle = new THREE.Mesh(geometry, material);
+                particle.position.y = candleHeight + 0.5 + i * 0.08;
+                particle.userData = { offset: Math.random() * Math.PI * 2, speed: 0.5 + Math.random() };
+                flameParticles.push(particle);
+                scene.add(particle);
+            }
+
+            for (let i = 0; i < 15; i++) {
+                const size = 0.15 + Math.random() * 0.2;
+                const geometry = new THREE.SphereGeometry(size, 8, 8);
+                const material = new THREE.MeshBasicMaterial({ 
+                    color: 0x888888,
+                    transparent: true,
+                    opacity: 0.3 - i * 0.015
+                });
+                const particle = new THREE.Mesh(geometry, material);
+                particle.position.y = candleHeight + 2 + i * 0.2;
+                particle.userData = { 
+                    offset: Math.random() * Math.PI * 2, 
+                    speed: 0.3 + Math.random() * 0.3,
+                    drift: (Math.random() - 0.5) * 0.1
+                };
+                smokeParticles.push(particle);
+                scene.add(particle);
+            }
+        }
+
+        function createTable() {
+            const geometry = new THREE.CylinderGeometry(5, 5, 0.2, 32);
+            const material = new THREE.MeshPhongMaterial({ color: 0x4a3728 });
+            const table = new THREE.Mesh(geometry, material);
+            table.position.y = -0.1;
+            table.receiveShadow = true;
+            scene.add(table);
+        }
+
+        function updateFlame() {
+            if (!burning) {
+                flameParticles.forEach(p => p.visible = false);
+                smokeParticles.forEach(p => p.visible = false);
+                wickTip.material.color.setHex(0x2c2c2c);
+                return;
+            }
+
+            flameParticles.forEach((p, i) => {
+                p.visible = true;
+                const wobble = Math.sin(time * p.userData.speed + p.userData.offset) * 0.1;
+                p.position.x = wobble;
+                p.position.z = Math.cos(time * p.userData.speed + p.userData.offset) * 0.05;
+                p.position.y = candleHeight + 0.5 + i * 0.08 + Math.sin(time * 2) * 0.02;
+                p.scale.set(
+                    1 + Math.sin(time * 3 + i) * 0.2,
+                    1 + Math.sin(time * 2 + i) * 0.3,
+                    1 + Math.sin(time * 3 + i) * 0.2
+                );
+            });
+
+            smokeParticles.forEach((p, i) => {
+                p.visible = true;
+                p.position.x += p.userData.drift;
+                p.position.y += 0.02;
+                if (p.position.y > candleHeight + 5) {
+                    p.position.y = candleHeight + 2;
+                    p.position.x = 0;
+                }
+            });
+
+            wickTip.material.color.setHex(0xff4400);
+        }
+
+        function meltCandle() {
+            if (burning && candleHeight > 0.5) {
+                candleHeight -= meltRate;
+                
+                candle.scale.y = candleHeight / 3;
+                candle.position.y = candleHeight / 2;
+                
+                wick.position.y = candleHeight + 0.25;
+                wickTip.position.y = candleHeight + 0.5;
+            }
+        }
+
+        function toggleFlame() {
+            burning = !burning;
+        }
+
+        function resetCandle() {
+            candleHeight = 3;
+            burning = true;
+            candle.scale.y = 1;
+            candle.position.y = candleHeight / 2;
+            wick.position.y = candleHeight + 0.25;
+            wickTip.position.y = candleHeight + 0.5;
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            time += 0.016;
+
+            updateFlame();
+            meltCandle();
+
+            currentRotationY += (targetRotationY - currentRotationY) * 0.05;
+            currentRotationX += (targetRotationX - currentRotationX) * 0.05;
+            
+            camera.position.x = Math.sin(currentRotationY) * 8;
+            camera.position.z = Math.cos(currentRotationY) * 8;
+            camera.position.y = 2 + currentRotationX * 3;
+            camera.lookAt(0, candleHeight / 2, 0);
+
+            renderer.render(scene, camera);
+        }
+
+        function onMouseDown(e) {
+            mouseDown = true;
+            mouseX = e.clientX;
+            mouseY = e.clientY;
+        }
+
+        function onMouseMove(e) {
+            if (mouseDown) {
+                const deltaX = e.clientX - mouseX;
+                const deltaY = e.clientY - mouseY;
+                targetRotationY += deltaX * 0.005;
+                targetRotationX -= deltaY * 0.002;
+                targetRotationX = Math.max(-0.5, Math.min(0.5, targetRotationX));
+                mouseX = e.clientX;
+                mouseY = e.clientY;
+            }
+        }
+
+        function onMouseUp() {
+            mouseDown = false;
+        }
+
+        function onWheel(e) {
+            camera.position.multiplyScalar(e.deltaY > 0 ? 1.1 : 0.9);
+            camera.position.x = Math.max(-15, Math.min(15, camera.position.x));
+            camera.position.z = Math.max(-15, Math.min(15, camera.position.z));
+            camera.position.y = Math.max(1, Math.min(10, camera.position.y));
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        init();
+    </script>
+</body>
+</html>
